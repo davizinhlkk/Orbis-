@@ -1,1 +1,104 @@
 
+name: Orbis Player - ZIP to APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Extract and Build APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download repository
+        uses: actions/checkout@v4
+
+      - name: Extract project ZIP
+        run: |
+          set -e
+          ZIP_FILE="orbis-player-v1_5_0.zip"
+
+          if [ ! -f "$ZIP_FILE" ]; then
+            echo "ERROR: Project ZIP not found!"
+            exit 1
+          fi
+
+          unzip -o "$ZIP_FILE" -d .
+          test -f orbis-player/package.json
+          test -f orbis-player/capacitor.config.json
+          test -f orbis-player/android/app/build.gradle.kts
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: orbis-player/package.json
+
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK packages
+        run: |
+          sdkmanager "platform-tools" \
+            "platforms;android-36" \
+            "build-tools;36.0.0"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.11.1"
+
+      - name: Install Node dependencies
+        working-directory: orbis-player
+        run: npm install --no-audit --no-fund
+
+      - name: Check dependencies
+        working-directory: orbis-player
+        run: npm run lint:deps
+
+      - name: Run JavaScript tests
+        working-directory: orbis-player
+        run: npm test
+
+      - name: Build web application
+        working-directory: orbis-player
+        run: npm run build
+
+      - name: Sync Capacitor Android
+        working-directory: orbis-player
+        run: npx cap sync android
+
+      - name: Run Kotlin unit tests
+        working-directory: orbis-player/android
+        run: gradle :app:testDebugUnitTest --no-daemon
+
+      - name: Generate APK
+        working-directory: orbis-player/android
+        run: gradle :app:assembleDebug --no-daemon
+
+      - name: Verify APK
+        run: |
+          APK="orbis-player/android/app/build/outputs/apk/debug/app-debug.apk"
+          test -s "$APK"
+          echo "APK successfully generated!"
+          ls -lh "$APK"
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Orbis-Player-1.5.0-APK
+          path: orbis-player/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
